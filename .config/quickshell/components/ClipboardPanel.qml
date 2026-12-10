@@ -33,6 +33,9 @@ PanelWindow {
         return preview.indexOf("[[ binary data") !== -1
     }
 
+    // some apps (chromium, electron) offer copied text as UTF-16, which
+    // cliphist stores as-is; strip the interleaved NUL bytes so it renders
+    // as normal text instead of a string of garbled characters
     function cleanPreview(text) {
         var nulCount = (text.match(/\u0000/g) || []).length
         if (nulCount > text.length * 0.3)

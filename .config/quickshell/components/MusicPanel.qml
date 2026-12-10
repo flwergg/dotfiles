@@ -8,6 +8,10 @@ import Qt5Compat.GraphicalEffects
 
 PanelWindow {
     id: musicPanel
+    // visible atado directo al estado (igual que Launcher/Emoji/Clipboard): animar margins
+    // en un PanelWindow ya mapeado no se propaga de forma confiable al compositor.
+    // panelOpen se mantiene true un poco más al cerrar para que se alcance a ver el
+    // deslizamiento de salida antes de desmapear la ventana.
     property bool panelOpen: false
     visible: panelOpen
     exclusionMode: ExclusionMode.Ignore
@@ -21,6 +25,7 @@ PanelWindow {
 
     property string configPath: root.configPath
     property string gifPath: configPath + "/assets/gifs"
+    // Estado leído del sondeo centralizado en root (shell.qml); ya no se sondea aquí por separado
     readonly property string playerStatus: root.mediaStatus
     readonly property string trackTitle: root.mediaTitle
     readonly property string trackArtist: root.mediaArtist
@@ -60,6 +65,8 @@ PanelWindow {
 
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
+            // Desliza el contenido dentro de la ventana ya mapeada (en vez de mover la ventana):
+            // animar las margins de la PanelWindow tras mapearla no se propaga al compositor.
             y: root.musicVisible ? 0 : -height
             spacing: 8
             Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }

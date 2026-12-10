@@ -7,6 +7,10 @@ import QtQuick.Controls
 
 PanelWindow {
     id: btPanel
+    // visible atado directo al estado (igual que Launcher/Emoji/Clipboard): animar margins
+    // en un PanelWindow ya mapeado no se propaga de forma confiable al compositor.
+    // panelOpen se mantiene true un poco más al cerrar para que se alcance a ver el
+    // deslizamiento de salida antes de desmapear la ventana.
     property bool panelOpen: false
     visible: panelOpen
     exclusionMode: ExclusionMode.Ignore
@@ -33,6 +37,8 @@ PanelWindow {
         Rectangle {
             width: parent.width
             height: parent.height
+            // Desliza el contenido dentro de la ventana ya mapeada (en vez de mover la ventana):
+            // animar las margins de la PanelWindow tras mapearla no se propaga al compositor.
             x: root.btVisible ? 0 : width
             Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
             color: Qt.rgba(root.walBackground.r, root.walBackground.g, root.walBackground.b, 0.5)

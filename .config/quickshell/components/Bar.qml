@@ -22,6 +22,7 @@ PanelWindow {
     property int notchRadius: 12
     property int notchHeight: 32
 
+    // Texto del notch de media: derivado del estado centralizado en root (sondeado por shell.qml)
     readonly property string mediaText: {
         if (root.mediaStatus !== "Playing" && root.mediaStatus !== "Paused") return ""
         if (root.mediaTitle === "") return ""
