@@ -1,3 +1,4 @@
+
 #!/bin/bash
 # gaby's dotfiles installer
 
@@ -27,20 +28,26 @@ echo "  │     arch + sway              │"
 echo "  ╰──────────────────────────────╯"
 echo -e "${NC}"
 
-# Check: not root
+# Checks
 [ "$EUID" -eq 0 ] && error "don't run this as root"
-
-# Check: arch
 [[ ! -f /etc/arch-release ]] && error "this is for arch btw"
 
-# Check: yay
+for cmd in sudo git; do
+    command -v "$cmd" &>/dev/null || error "$cmd is required"
+done
+
+# AUR helper
 section "Checking AUR helper"
+
 if ! command -v yay &>/dev/null; then
     warn "yay not found, installing..."
-    sudo pacman -S --needed git base-devel
-    git clone https://aur.archlinux.org/yay.git /tmp/yay
-    cd /tmp/yay && makepkg -si --noconfirm
-    cd "$DOTFILES_DIR"
+    sudo pacman -S --needed --noconfirm git base-devel
+
+    if [ ! -d /tmp/yay/.git ]; then
+        git clone https://aur.archlinux.org/yay.git /tmp/yay
+    fi
+
+    (cd /tmp/yay && makepkg -si --noconfirm)
     success "yay installed"
 else
     success "yay found"
@@ -54,7 +61,10 @@ PACMAN_PACKAGES=(
     xdg-desktop-portal-wlr
     xdg-desktop-portal-gtk
     hyprpicker
+    python
     python-pip
+    python-pipx
+    python-i3ipc
 
     # Audio
     pipewire
@@ -138,32 +148,69 @@ AUR_PACKAGES=(
     mpd-mpris
 )
 
+FAILED_PACKAGES=()
+
 log "Installing pacman packages..."
-sudo pacman -S --needed --noconfirm "${PACMAN_PACKAGES[@]}" \
-    || warn "Some pacman packages failed — check manually"
-success "Pacman packages done"
+
+for pkg in "${PACMAN_PACKAGES[@]}"; do
+    if sudo pacman -S --needed --noconfirm "$pkg"; then
+        success "$pkg"
+    else
+        warn "Failed to install $pkg"
+        FAILED_PACKAGES+=("$pkg")
+    fi
+done
 
 log "Installing AUR packages..."
-yay -S --needed --noconfirm "${AUR_PACKAGES[@]}" \
-    || warn "Some AUR packages failed — check manually"
-success "AUR packages done"
 
-log "Installing pip packages (autotiling, i3ipc)..."
-pip install --user --break-system-packages autotiling i3ipc \
-    || warn "pip packages failed — check manually"
-success "pip packages done"
+for pkg in "${AUR_PACKAGES[@]}"; do
+    if yay -S --needed --noconfirm "$pkg"; then
+        success "$pkg"
+    else
+        warn "Failed to install $pkg"
+        FAILED_PACKAGES+=("$pkg")
+    fi
+done
 
-# Enable services
+# Python tools
+section "Installing Python tools"
+
+if command -v pipx &>/dev/null; then
+    pipx ensurepath
+
+    if pipx install autotiling; then
+        success "autotiling installed"
+    else
+        warn "autotiling installation failed"
+    fi
+else
+    warn "pipx unavailable; skipping autotiling"
+fi
+
+# Services
 section "Enabling services"
-sudo systemctl enable --now NetworkManager 2>/dev/null && success "NetworkManager"
-sudo systemctl enable --now bluetooth 2>/dev/null && success "bluetooth"
 
-# Directories 
+if sudo systemctl enable --now NetworkManager; then
+    success "NetworkManager"
+else
+    warn "Could not enable NetworkManager"
+fi
+
+if sudo systemctl enable --now bluetooth; then
+    success "bluetooth"
+else
+    warn "Could not enable bluetooth"
+fi
+
+# Directories
 section "Creating directories"
 
 DIRS=(
     "$HOME/Pictures/Fonditos"
     "$HOME/Pictures/Screenshots"
+    "$HOME/.local/bin"
+    "$HOME/.local/share"
+    "$HOME/.config"
 )
 
 for dir in "${DIRS[@]}"; do
@@ -171,21 +218,28 @@ for dir in "${DIRS[@]}"; do
     success "$dir"
 done
 
-# Copy dotfiles (with backup)
+# Backup and copy configs
 section "Copying dotfiles"
+
 mkdir -p "$BACKUP_DIR"
-log "Existing configs backed up to $BACKUP_DIR"
+log "Backup directory: $BACKUP_DIR"
 
 copy_config() {
     local src="$DOTFILES_DIR/.config/$1"
     local dst="$HOME/.config/$1"
+
     if [ -e "$src" ]; then
         mkdir -p "$(dirname "$dst")"
-        [ -e "$dst" ] && mv "$dst" "$BACKUP_DIR/$1"
+
+        if [ -e "$dst" ]; then
+            mkdir -p "$BACKUP_DIR/$(dirname "$1")"
+            mv "$dst" "$BACKUP_DIR/$1"
+        fi
+
         cp -r "$src" "$dst"
         success "$1"
     else
-        warn "$1 not found in dotfiles, skipping"
+        warn "$1 not found, skipping"
     fi
 }
 
@@ -208,43 +262,86 @@ fi
 
 # Script permissions
 section "Setting script permissions"
+
 if [ -d "$HOME/.config/scripts" ]; then
-    chmod +x "$HOME/.config/scripts/"*.sh
+    find "$HOME/.config/scripts" -type f -name '*.sh' -exec chmod +x {} +
     success "scripts are executable"
 else
     warn "scripts folder not found"
 fi
 
-mkdir ~/.local/bin
-echo '#!/bin/bash
-pkill quickshell; nohup quickshell &>/dev/null &' > ~/.local/bin/start-quickshell.sh
-chmod +x ~/.local/bin/start-quickshell.sh
+# Quickshell launcher
+section "Creating Quickshell launcher"
+
+cat > "$HOME/.local/bin/start-quickshell.sh" <<'EOF'
+#!/bin/bash
+
+pkill quickshell 2>/dev/null || true
+sleep 1
+nohup quickshell > "$HOME/.local/share/quickshell.log" 2>&1 &
+EOF
+
+chmod +x "$HOME/.local/bin/start-quickshell.sh"
+success "Quickshell launcher created"
+
+# Check essentials
+section "Checking desktop essentials"
+
+for cmd in kitty quickshell sway; do
+    if command -v "$cmd" &>/dev/null; then
+        success "$cmd available"
+    else
+        warn "$cmd is not available in PATH"
+    fi
+done
 
 # Wallpapers
 section "Wallpapers"
-if [ -d "$DOTFILES_DIR/Wallpapers" ] && [ "$(ls -A "$DOTFILES_DIR/Wallpapers" 2>/dev/null)" ]; then
+
+if [ -d "$DOTFILES_DIR/Wallpapers" ] && \
+   [ -n "$(ls -A "$DOTFILES_DIR/Wallpapers" 2>/dev/null)" ]; then
     cp -r "$DOTFILES_DIR/Wallpapers/." "$HOME/Pictures/Fonditos/"
     success "wallpapers copied"
 else
-    warn "no wallpapers in repo — add them to ~/Pictures/Fonditos manually"
+    warn "no wallpapers in repo — add them manually"
 fi
 
 # Default shell
 section "Setting zsh as default shell"
-if [ "$SHELL" != "$(which zsh)" ]; then
-    chsh -s "$(which zsh)" && success "default shell set to zsh (takes effect on next login)" || warn "chsh failed — change shell manually with: chsh -s $(which zsh)"
+
+ZSH_PATH="$(command -v zsh || true)"
+
+if [ -n "$ZSH_PATH" ]; then
+    if [ "$SHELL" != "$ZSH_PATH" ]; then
+        if chsh -s "$ZSH_PATH"; then
+            success "default shell set to zsh"
+        else
+            warn "chsh failed — change shell manually"
+        fi
+    else
+        success "zsh is already default shell"
+    fi
 else
-    success "zsh is already default shell"
+    warn "zsh not found"
 fi
 
-# Done
+# Summary
 echo -e "\n${PINK}── Done! ─────────────────────────────${NC}"
 echo ""
-echo -e "  Things to do manually:"
+
+if [ "${#FAILED_PACKAGES[@]}" -gt 0 ]; then
+    warn "Some packages failed:"
+    printf '  - %s\n' "${FAILED_PACKAGES[@]}"
+else
+    success "All packages installed"
+fi
+
+echo ""
+echo "Things to do manually:"
 echo -e "  ${YELLOW}·${NC} Add your gif to ~/.config/quickshell/assets/gifs/ (rename to current.gif)"
 echo -e "  ${YELLOW}·${NC} Set up Plymouth and SDDM"
 echo -e "  ${YELLOW}·${NC} Install Catppuccin GTK + cursor themes"
-echo -e "  ${YELLOW}·${NC} Log out and log back in for zsh to take effect"
+echo -e "  ${YELLOW}·${NC} Log out and back in for zsh to take effect"
 echo ""
 echo -e "  ${GREEN}enjoy your setup! ✨${NC}"
 echo ""
